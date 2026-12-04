@@ -36,6 +36,13 @@ function umod = dlcm2urdme(umod, P, gradquotient, varargin)
 %                     INITMESH or meshToPet    connectivity
 %   sigma             (Ntypes+1)-by-(Ntypes+1) Surface tension coefficients
 %                     symmetric matrix
+%   ell_smoothing     Scalar {0.1}             Elliptic projection operator
+%                                              smoothing coefficient.
+%                                              Smaller value, more sensitive
+%                                              to small geometry variations.
+%                                              Default value ensures 
+%                                              sensitivity to single cell
+%                                              variations.
 %   mumod             struct                   URDME umod struct for
 %                                              internal states and events
 %   maxdt_fun         Function with inputs
@@ -45,6 +52,12 @@ function umod = dlcm2urdme(umod, P, gradquotient, varargin)
 %                     inputs: @(U, Q, QI, Ne)
 %   internal_state    {'discr'} | 'cont'       Discrete or continuous
 %                                              internal states
+%   pop_boundary      Integer {0}              Index of field Q that
+%                                              defines the population
+%                                              boundary condition,
+%                                              Q~=0: Natural Neumann
+%                                              Q==0: Dirichlet
+%                                              {Dirichlet everywhere}
 %
 %   Here Ndim is the number of spatial dimensions and Nvoxels is the
 %   number of voxels; Ntypes is the number of cell types in the model
@@ -75,6 +88,7 @@ function umod = dlcm2urdme(umod, P, gradquotient, varargin)
 %
 % See also BASIC_MESH, RPARSE, DT_OPERATORS.
 
+% E. Blom 2026-11-02 (included pop_boundary)
 % E. Blom 2024-11-26
 
 % load number of types and quantities
@@ -99,6 +113,9 @@ optsdef.mumod = [];
 optsdef.ldata_fun = [];
 optsdef.maxdt_fun = [];
 optsdef.internal_state = 'discr';
+optsdef.pop_boundary = 0;
+optsdef.ell_smoothing = 0.1;         % elliptic projection smoothing
+
 
 % merge defaults with actual inputs
 args = {[]};
@@ -119,8 +136,18 @@ opts.gradquotient = gradquotient; % finally add gradquotient (no default)
 % remember the number of spatial dimensions
 opts.dim = size(P,1);
 
+if opts.pop_boundary == 1
+  error("Population boundary cannot be set by the "...
+    + "population pressure field")
+end
+
+if ~any(full(umod.N(ntypes+1,:)))
+  error("Solver cannot handle the form Q1 < rate < Q1 for the " ...
+    + "pressure field Q1.")
+end
+
 % check correctness of @-functions...
-ncells = 10;                              % ... using small dummy inputs
+ncells = size(P,2);                       % ... with correct number of cells
 nint = 2;
 if ~isempty(opts.mumod)
   nint = nint + (size(opts.mumod.u0,1))/2;  % nr of internal states
@@ -157,6 +184,10 @@ end
 
 % special case: construct curvature operators and put into opts
 if nargin > 3 & ~isempty(varargin{1})
+  if opts.pop_boundary > 0
+    error("Custom population boundary not tested together with "...
+      + "surface tension")
+  end
   T = varargin{1};
   if size(P,1) == 2
     [~,~,~,Ax,Ay] = dt_operators(P,T);      % 2D FEM operators
@@ -180,7 +211,12 @@ if nargin > 3 & ~isempty(varargin{1})
 
   % Curvature operators:
   % cell population / elliptic projection smoothing operator
-  e_ell = 0.1;                        % recommended range [0.05,5]
+  % default value 0.1 ensure curvature sensitivity to single cell variations
+  e_ell = opts.ell_smoothing; 
+  if e_ell < 0.05 || e_ell > 5  % recommended range [0.05,5]
+    warning("Elliptic smoothing coefficient outside recommended range. " ...
+      + "Curvature estimates may be unreliable.")
+  end
   SLa.X = (M + e_ell*hmax^2*L);
 
   curv = {'SLa', {SLa.X}, 'M', {M}, 'Ax', {Ax}, 'Ay', {Ay}, ...

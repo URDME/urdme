@@ -606,7 +606,9 @@ J = jacobian(str2sym(prop),str2sym(umod.private.rp.Species));
 % the above gives unexpected behavior in some cases, the following
 % seems to work better:
 [ii,jj] = find(J ~= 0);
-val = J(J ~= 0);
+% val = J(J ~= 0);
+% (seems a bug, has to do index explicitly for enough speed:)
+val = J(ii+(jj-1)*size(J,1));
 % for example, compare:
 %syms a b;
 %J = [a*b a == b];

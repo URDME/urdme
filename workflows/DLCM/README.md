@@ -22,6 +22,8 @@ included through Young-Laplace drops in the pressure field.
 PDE Toolbox is used to assemble the Laplacian operator over a Delaunay
 triangulation required to solve for the micro-environment quantities.
 Note that the 3D models use fegeometry (R2023b) to construct the mesh.
+Further,there is a mild dependency on Symbolic Math Toolbox and
+Statistics and Machine Learning Toolbox, running with Version 23.2.
 
 The DLCM framework has mild dependencies on the stenglib library,
 available at https://github.com/stefanengblom/stenglib.

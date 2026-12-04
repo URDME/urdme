@@ -21,6 +21,8 @@ ntypes = gdata(end);        % number of cell types
 
 % create function handles for evaluating reaction rates and Q rhs:s
 mexrhs = str2func([opts.mexname '_mexrhs']);
+pop_boundary = opts.pop_boundary;   % index of macro-field Q defining the
+                                    % population pressure BCs
 
 Rates = opts.Rates;                 % migration event rates
 Drate = opts.Drate;                 % migration rate scaling
@@ -204,7 +206,21 @@ while tt < tspan(end)
   % cells next to it
   sdof_m = find(Ne*(U > 1) < neigh & U > 1);
 
-  idof = find(Ne*(U ~= 0) > 0 & U == 0);
+  % Set population boundary field as VU, which defines idof2 onto which
+  % Dirichlet BCs are set; the other boundary nodes are Natural Neumann
+  % Population pressure cannot currently be set as VU
+  if pop_boundary > 1
+    BV = Q(:, pop_boundary);
+  else
+    BV = zeros(Nvoxels,1);
+  end
+
+  % All idofs have to be part of Adof for movement to work properly
+  idof1 = find(Ne*(U ~= 0) > 0 & U == 0); 
+  % Note: curvature is currently not considered on idofs to U==0 if VU==1
+  % which is why an active VU does not run with surface tension active.
+  idof2 = find(Ne*(U ~= 0) > 0 & U == 0 & BV == 0); % only Dirichlet voxels
+  idof = union(idof1,idof2);
   % "All DOFs" = adof + idof, like the "hull of adof"
   Adof = [adof; idof];
   % (after this adof is not used)
@@ -213,8 +229,8 @@ while tt < tspan(end)
   % matrix. Determine also a local enumeration, eg. [1 2 3
   % ... numel(Adof)].
   Adof_ = (1:numel(Adof))';
-  [bdof_m_,sdof_m_,idof_] = ...
-      map(Adof_,Adof,bdof_m,sdof_m,idof);
+  [bdof_m_,sdof_m_,idof_,idof2_] = ...
+      map(Adof_,Adof,bdof_m,sdof_m,idof,idof2);
 
   % get QI -- an Ncells-by-Ncapacity-by-ninternal array with every
   % cell's internal state.
@@ -346,12 +362,15 @@ while tt < tspan(end)
     source(idof_(in)) = sigma(ti+1,1)*curvature(idof(in));
   end
   end
-  % *** DEBUG: use to plot dof connections
-  %$$$ plot([P(1,tdof1(i1)); P(1,tdof2(j1))], [P(2,tdof1(i1)); ...
-  %$$$ P(2,tdof2(j1))], 'ko-')
+  % *** DEBUG: use to plot dof connections between in_ and jn_
+  %$$$ plot([P(1,Adof(in_)); P(1,Adof(jn_))], [P(2,Adof(in_)); ...
+  %$$$ P(2,Adof(jn_))], 'ko-')
 
+  % With VU we have separated the population boundary into idof2 and 
+  % setdiff(idof,idof2). Onto idof2 we define homoegeneous Dirichlet BCs for
+  % the field Pr; Onto the rest of idof, we define natural Neumann BC for Pr
   L = D(Adof,Adof);
-  Lai = fsparse(idof_,idof_,1,size(L));
+  Lai = fsparse(idof2_,idof2_,1,size(L));
   L = L-Lai*L+Lai;
 
   % Add Lagrange multipliers to system of eqs
@@ -363,8 +382,12 @@ while tt < tspan(end)
 
   % Calculate other Laplace quantities (RHS:s evaluated at current state)
   for q = 2:nquants
-    source = R(end-nquants+q,:); % get rhs (bcs are values at sd == 0)
-    Q(La.q, q) = La.U\(La.L\(La.R(:,La.p)\source')); % solve
+    source = R(end-nquants+q,:);    % get rhs (bcs are values at sd == 0)
+    if ~any(full(N(end-nquants+q,:))) % set value equal to source
+      Q(:, q) = source;
+    else                            % solve instead Q = La*source
+      Q(La.q, q) = La.U\(La.L\(La.R(:,La.p)\source')); % solve
+    end
   end
 
   %% (1d) Calculate event rates
